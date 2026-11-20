@@ -1,5 +1,15 @@
 {
   "company": "에스앤에스텍",
   "stock_code": "101490",
-  "filings": []
+  "filings": [
+    {
+      "receipt_number": "20261112000291",
+      "receipt_date": "20261112",
+      "report_name": "분기보고서 (2026.09)",
+      "filer": "에스앤에스텍",
+      "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261112000291"
+    }
+  ],
+  "corp_code": "00411048",
+  "last_update_utc": "2026-11-20T05:45:24Z"
 }
