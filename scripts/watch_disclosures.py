@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -20,15 +22,30 @@ STATE_PATH = ROOT / "data" / "disclosure_watch.json"
 LOG_PATH = ROOT / "report" / "DISCLOSURE_UPDATE_LOG.md"
 
 
+def fetch_bytes(url: str, *, endpoint: str, timeout: int) -> bytes:
+    """Retry transient network failures without logging the URL or API key."""
+    for attempt in range(1, 4):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 500, 502, 503, 504):
+                raise RuntimeError(f"DART {endpoint}: HTTP {error.code}") from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            pass
+        if attempt < 3:
+            print(f"DART {endpoint} 응답 지연/일시 오류: {attempt}/3회 실패, 재시도합니다.", file=sys.stderr)
+            time.sleep(2 ** attempt)
+    raise RuntimeError(f"DART {endpoint} 연결에 3회 실패했습니다. 잠시 후 다시 실행하세요.")
+
+
 def get_json(url: str) -> dict:
-    with urllib.request.urlopen(url, timeout=30) as response:
-        return json.load(response)
+    return json.loads(fetch_bytes(url, endpoint="공시목록", timeout=30))
 
 
 def get_corp_code(api_key: str) -> str:
     url = "https://opendart.fss.or.kr/api/corpCode.xml?" + urllib.parse.urlencode({"crtfc_key": api_key})
-    with urllib.request.urlopen(url, timeout=60) as response:
-        payload = response.read()
+    payload = fetch_bytes(url, endpoint="회사 고유번호", timeout=60)
     with zipfile.ZipFile(BytesIO(payload)) as archive:
         root = ET.fromstring(archive.read("CORPCODE.xml"))
     for company in root.findall("list"):
@@ -105,7 +122,13 @@ def main() -> int:
     if not api_key:
         raise RuntimeError("GitHub Actions secret DART_API_KEY가 설정되지 않았습니다.")
     state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-    corp_code = get_corp_code(api_key)
+    cached_corp = str(state.get("corp_code") or "")
+    if (state.get("stock_code") == STOCK_CODE and state.get("company") == COMPANY
+            and len(cached_corp) == 8 and cached_corp.isascii() and cached_corp.isdigit()):
+        corp_code = cached_corp
+        print("저장된 회사 고유번호를 사용합니다.")
+    else:
+        corp_code = get_corp_code(api_key)
     known = {item["receipt_number"] for item in state.get("filings", [])}
     found = collect_filings(api_key, corp_code)
     new_items = [item for item in found if item["receipt_number"] not in known]
